@@ -23,6 +23,8 @@ SimpleThreeBandEQAudioProcessor::SimpleThreeBandEQAudioProcessor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    for (auto& sample : analysisBuffer)
+        sample.store(0.0f, std::memory_order_relaxed);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
@@ -155,6 +157,22 @@ void SimpleThreeBandEQAudioProcessor::processBlock(juce::AudioBuffer<float>& buf
     for (auto channel = inputChannels; channel < outputChannels; ++channel)
         buffer.clear(channel, 0, buffer.getNumSamples());
 
+    auto writePosition = analysisWritePosition.load(std::memory_order_relaxed);
+    const auto sampleCount = buffer.getNumSamples();
+    for (auto sample = 0; sample < sampleCount; ++sample)
+    {
+        float monoSample = 0.0f;
+        for (auto channel = 0; channel < inputChannels; ++channel)
+            monoSample += buffer.getReadPointer(channel)[sample];
+        if (inputChannels > 0)
+            monoSample /= static_cast<float>(inputChannels);
+
+        analysisBuffer[static_cast<size_t>(writePosition & (analysisFftSize - 1))]
+            .store(monoSample, std::memory_order_relaxed);
+        ++writePosition;
+    }
+    analysisWritePosition.store(writePosition, std::memory_order_release);
+
     if (parameters.getRawParameterValue(bypassId)->load() >= 0.5f)
         return;
 
@@ -174,6 +192,28 @@ void SimpleThreeBandEQAudioProcessor::processBlock(juce::AudioBuffer<float>& buf
         for (auto sample = 0; sample < buffer.getNumSamples(); ++sample)
             samples[sample] = treble.process(mid.process(bass.process(samples[sample]))) * outputGain;
     }
+}
+
+void SimpleThreeBandEQAudioProcessor::copyRecentAudioForAnalysis(float* destination,
+                                                                   int numSamples) const noexcept
+{
+    if (destination == nullptr || numSamples <= 0)
+        return;
+
+    const auto count = juce::jmin(numSamples, analysisFftSize);
+    const auto writePosition = analysisWritePosition.load(std::memory_order_acquire);
+    const auto available = static_cast<int>(juce::jmin<uint64_t>(writePosition,
+                                                                 static_cast<uint64_t>(count)));
+    const auto missing = count - available;
+    std::fill(destination, destination + missing, 0.0f);
+    const auto firstSample = writePosition - static_cast<uint64_t>(available);
+    for (auto i = 0; i < available; ++i)
+    {
+        const auto position = (firstSample + static_cast<uint64_t>(i)) & (analysisFftSize - 1);
+        destination[missing + i] = analysisBuffer[static_cast<size_t>(position)].load(std::memory_order_relaxed);
+    }
+    if (count < numSamples)
+        std::fill(destination + count, destination + numSamples, 0.0f);
 }
 
 void SimpleThreeBandEQAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData)

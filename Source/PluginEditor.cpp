@@ -14,6 +14,8 @@ const juce::Colour bassAccent { 0xff52d6c7 };
 const juce::Colour midAccent { 0xffaa8dff };
 const juce::Colour trebleAccent { 0xffffbd69 };
 const juce::Colour outputAccent { 0xff70b7ff };
+const juce::Colour spectrumAccent { 0xff63aaff };
+const juce::Colour responseAccent { 0xff75e4d7 };
 
 class ModernEqLookAndFeel final : public juce::LookAndFeel_V4
 {
@@ -117,14 +119,36 @@ void configureSlider(juce::Slider& slider, juce::Colour accent)
 
 SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::ResponseCurve(
     SimpleThreeBandEQAudioProcessor& processorToUse)
-    : processor(processorToUse)
+    : processor(processorToUse), fft(12),
+      window(SimpleThreeBandEQAudioProcessor::analysisFftSize,
+             juce::dsp::WindowingFunction<float>::hann, true)
 {
+    spectrumDb.fill(-96.0f);
     startTimerHz(24);
 }
 
 void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::timerCallback()
 {
+    updateSpectrum();
     repaint();
+}
+
+void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::updateSpectrum()
+{
+    constexpr auto fftSize = SimpleThreeBandEQAudioProcessor::analysisFftSize;
+    processor.copyRecentAudioForAnalysis(fftData.data(), fftSize);
+    window.multiplyWithWindowingTable(fftData.data(), fftSize);
+    fft.performFrequencyOnlyForwardTransform(fftData.data());
+
+    for (int bin = 0; bin < fftSize / 2; ++bin)
+    {
+        const auto magnitude = fftData[static_cast<size_t>(bin)] * (2.0f / static_cast<float>(fftSize));
+        const auto targetDb = juce::jmax(-96.0f, juce::Decibels::gainToDecibels(magnitude, -96.0f));
+        const auto smoothing = targetDb > spectrumDb[static_cast<size_t>(bin)] ? 0.55f : 0.18f;
+        spectrumDb[static_cast<size_t>(bin)] +=
+            smoothing * (targetDb - spectrumDb[static_cast<size_t>(bin)]);
+    }
+    hasSpectrum = true;
 }
 
 void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics& g)
@@ -138,8 +162,13 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
     g.setColour(muted);
     g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
     g.drawText("FREQUENCY RESPONSE", 22, 12, 210, 18, juce::Justification::centredLeft);
-    g.setFont(juce::FontOptions(9.5f));
-    g.drawText("20 Hz — 20 kHz", getWidth() - 150, 12, 126, 18, juce::Justification::centredRight);
+    g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+    g.setColour(spectrumAccent);
+    g.fillEllipse(static_cast<float>(getWidth() - 216), 18.0f, 6.0f, 6.0f);
+    g.drawText("INPUT", getWidth() - 205, 12, 48, 18, juce::Justification::centredLeft);
+    g.setColour(responseAccent);
+    g.fillEllipse(static_cast<float>(getWidth() - 143), 18.0f, 6.0f, 6.0f);
+    g.drawText("EQ CURVE", getWidth() - 132, 12, 108, 18, juce::Justification::centredLeft);
 
     auto plot = bounds.reduced(54.0f, 43.0f);
     plot.setBottom(plot.getBottom() - 19.0f);
@@ -193,6 +222,47 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
                    40, 14, juce::Justification::centred);
     }
 
+    juce::Path spectrumPath, spectrumFill;
+    if (hasSpectrum)
+    {
+        auto sampleRate = processor.getSampleRate();
+        if (sampleRate <= 0.0)
+            sampleRate = 44100.0;
+        constexpr float spectrumFloorDb = -72.0f;
+        constexpr float spectrumCeilingDb = -6.0f;
+        constexpr int spectrumPoints = 220;
+        for (int i = 0; i < spectrumPoints; ++i)
+        {
+            const auto fraction = static_cast<double>(i) / static_cast<double>(spectrumPoints - 1);
+            const auto frequency = minFrequency * std::pow(maxFrequency / minFrequency, fraction);
+            const auto bin = juce::jlimit(1, SimpleThreeBandEQAudioProcessor::analysisFftSize / 2 - 1,
+                                          juce::roundToInt(frequency * static_cast<double>(SimpleThreeBandEQAudioProcessor::analysisFftSize) / sampleRate));
+            const auto level = juce::jlimit(spectrumFloorDb, spectrumCeilingDb,
+                                            spectrumDb[static_cast<size_t>(bin)]);
+            const auto y = plot.getBottom() - (level - spectrumFloorDb) /
+                           (spectrumCeilingDb - spectrumFloorDb) * plot.getHeight();
+            const auto x = xForFrequency(frequency);
+            if (i == 0)
+            {
+                spectrumPath.startNewSubPath(x, y);
+                spectrumFill.startNewSubPath(x, plot.getBottom());
+                spectrumFill.lineTo(x, y);
+            }
+            else
+            {
+                spectrumPath.lineTo(x, y);
+                spectrumFill.lineTo(x, y);
+            }
+        }
+        spectrumFill.lineTo(plot.getRight(), plot.getBottom());
+        spectrumFill.closeSubPath();
+        g.setColour(spectrumAccent.withAlpha(0.11f));
+        g.fillPath(spectrumFill);
+        g.setColour(spectrumAccent.withAlpha(0.88f));
+        g.strokePath(spectrumPath, juce::PathStrokeType(1.7f, juce::PathStrokeType::curved,
+                                                        juce::PathStrokeType::rounded));
+    }
+
     juce::Path bassPath, midPath, treblePath, combinedPath, fill;
     constexpr int pointCount = 180;
     const auto zeroY = yForDb(0.0f);
@@ -227,7 +297,7 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
     g.strokePath(treblePath, juce::PathStrokeType(1.1f));
     g.setColour(bassAccent.withAlpha(0.10f));
     g.fillPath(fill);
-    g.setColour(juce::Colour(0xff75e4d7));
+    g.setColour(responseAccent);
     g.strokePath(combinedPath, juce::PathStrokeType(2.5f, juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));
 }

@@ -2,10 +2,13 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
+#include <atomic>
 
 class SimpleThreeBandEQAudioProcessor final : public juce::AudioProcessor
 {
 public:
+    static constexpr int analysisFftSize = 4096;
+
     SimpleThreeBandEQAudioProcessor();
 
     void prepareToPlay(double sampleRate, int maximumExpectedSamplesPerBlock) override;
@@ -30,6 +33,8 @@ public:
     void getStateInformation(juce::MemoryBlock& destinationData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    void copyRecentAudioForAnalysis(float* destination, int numSamples) const noexcept;
+
     juce::AudioProcessorValueTreeState parameters;
 
 private:
@@ -52,6 +57,8 @@ private:
     std::array<Biquad, 2> bassFilters;
     std::array<Biquad, 2> midFilters;
     std::array<Biquad, 2> trebleFilters;
+    std::array<std::atomic<float>, analysisFftSize> analysisBuffer;
+    std::atomic<uint64_t> analysisWritePosition { 0 };
     double currentSampleRate = 44100.0;
     float lastBassDb = 1000.0f;
     float lastMidDb = 1000.0f;

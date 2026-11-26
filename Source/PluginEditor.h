@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include <juce_dsp/juce_dsp.h>
 
 class SimpleThreeBandEQAudioProcessorEditor final : public juce::AudioProcessorEditor
 {
@@ -19,7 +20,13 @@ private:
 
     private:
         void timerCallback() override;
+        void updateSpectrum();
         SimpleThreeBandEQAudioProcessor& processor;
+        juce::dsp::FFT fft;
+        juce::dsp::WindowingFunction<float> window;
+        std::array<float, SimpleThreeBandEQAudioProcessor::analysisFftSize * 2> fftData {};
+        std::array<float, SimpleThreeBandEQAudioProcessor::analysisFftSize / 2> spectrumDb {};
+        bool hasSpectrum = false;
     };
 
     SimpleThreeBandEQAudioProcessor& audioProcessor;

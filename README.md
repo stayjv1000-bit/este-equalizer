@@ -10,6 +10,7 @@ Plugin VST3 de equalização para Windows, feito em C++ com JUCE e CMake. O proc
 - **Output:** ganho final de -12 a +12 dB.
 - **Bypass:** encaminha o sinal sem equalização nem ganho de saída.
 - Interface com sliders rotativos e valores em dB.
+- Analisador de espectro ao vivo sobreposto à curva de resposta do EQ; o espectro mostra o sinal de entrada antes do processamento.
 - Parâmetros salvos e restaurados pelo host.
 - Entrada mono ou estéreo.
 
