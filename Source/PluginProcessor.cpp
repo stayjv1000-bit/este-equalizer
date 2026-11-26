@@ -11,7 +11,7 @@ constexpr auto trebleId = "treble";
 constexpr auto outputId = "output";
 constexpr auto bypassId = "bypass";
 
-juce::AudioProcessorValueTreeState::ParameterID parameterId(const char* id)
+juce::ParameterID parameterId(const char* id)
 {
     return { id, 1 };
 }
