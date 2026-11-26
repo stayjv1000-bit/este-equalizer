@@ -23,7 +23,7 @@ juce_add_plugin(SimpleThreeBandEQ
     PLUGIN_MANUFACTURER_CODE SmAu
     PLUGIN_CODE TbEQ
     FORMATS VST3
-    PRODUCT_NAME "Simple Three Band EQ"
+    PRODUCT_NAME "BRUNO TEIXEIRA EQ"
     DESCRIPTION "Three-band parametric equalizer"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE

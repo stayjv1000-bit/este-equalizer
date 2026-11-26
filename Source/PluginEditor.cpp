@@ -82,7 +82,7 @@ public:
     }
 };
 
-float readParameter(SimpleThreeBandEQAudioProcessor& processor, const char* id)
+float readParameter(SimpleThreeBandEQAudioProcessor& processor, const juce::String& id)
 {
     return processor.parameters.getRawParameterValue(id)->load();
 }
@@ -103,6 +103,12 @@ float trebleShape(double frequency)
 {
     const auto octaves = std::log2(frequency / 8000.0);
     return static_cast<float>((1.0 + std::tanh(1.15 * octaves)) * 0.5);
+}
+
+float additionalPeakShape(double frequency, double centreFrequency)
+{
+    const auto octaves = std::log2(frequency / centreFrequency);
+    return static_cast<float>(std::exp(-0.5 * std::pow(octaves / 0.65, 2.0)));
 }
 
 void configureSlider(juce::Slider& slider, juce::Colour accent)
@@ -151,6 +157,197 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::updateSpectrum()
     hasSpectrum = true;
 }
 
+juce::Rectangle<float> SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::getPlotBounds() const
+{
+    auto plot = getLocalBounds().toFloat().reduced(54.0f, 43.0f);
+    plot.setBottom(plot.getBottom() - 19.0f);
+    return plot;
+}
+
+double SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::frequencyForX(float x) const
+{
+    const auto plot = getPlotBounds();
+    const auto position = juce::jlimit(0.0f, 1.0f, (x - plot.getX()) / plot.getWidth());
+    return 20.0 * std::pow(1000.0, static_cast<double>(position));
+}
+
+float SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::gainForY(float y) const
+{
+    const auto plot = getPlotBounds();
+    const auto position = juce::jlimit(0.0f, 1.0f, (plot.getBottom() - y) / plot.getHeight());
+    return -12.0f + position * 24.0f;
+}
+
+float SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::yForGain(float gain) const
+{
+    const auto plot = getPlotBounds();
+    const auto position = (juce::jlimit(-12.0f, 12.0f, gain) + 12.0f) / 24.0f;
+    return plot.getBottom() - position * plot.getHeight();
+}
+
+juce::Point<float> SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::positionForPoint(int point) const
+{
+    if (point < 3)
+    {
+        const std::array<double, 3> frequencies { 120.0, 1000.0, 8000.0 };
+        const std::array<const char*, 3> parameterIds { "bass", "mid", "treble" };
+        return { static_cast<float>(getPlotBounds().getX() +
+                    std::log(frequencies[static_cast<size_t>(point)] / 20.0) / std::log(1000.0) * getPlotBounds().getWidth()),
+                 yForGain(readParameter(processor, parameterIds[static_cast<size_t>(point)])) };
+    }
+
+    const auto extraIndex = point - 3;
+    const auto frequencyId = SimpleThreeBandEQAudioProcessor::extraBandParameterId(extraIndex, "frequency");
+    const auto gainId = SimpleThreeBandEQAudioProcessor::extraBandParameterId(extraIndex, "gain");
+    const auto frequency = readParameter(processor, frequencyId);
+    const auto x = getPlotBounds().getX() +
+        static_cast<float>(std::log(frequency / 20.0) / std::log(1000.0)) * getPlotBounds().getWidth();
+    return { x, yForGain(readParameter(processor, gainId)) };
+}
+
+int SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::hitTestPoint(juce::Point<float> position) const
+{
+    auto nearest = -1;
+    auto nearestDistance = 16.0f;
+    const auto pointCount = 3 + SimpleThreeBandEQAudioProcessor::extraBandCount;
+    for (int point = 0; point < pointCount; ++point)
+    {
+        if (point >= 3 && readParameter(processor,
+            SimpleThreeBandEQAudioProcessor::extraBandParameterId(point - 3, "active")) < 0.5f)
+            continue;
+
+        const auto distance = position.getDistanceFrom(positionForPoint(point));
+        if (distance < nearestDistance)
+        {
+            nearest = point;
+            nearestDistance = distance;
+        }
+    }
+    return nearest;
+}
+
+void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::setParameterValue(
+    const juce::String& parameterId, float value, bool bracketGesture)
+{
+    if (auto* parameter = processor.parameters.getParameter(parameterId))
+    {
+        if (bracketGesture)
+            parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+        if (bracketGesture)
+            parameter->endChangeGesture();
+    }
+}
+
+void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::endDragGesture()
+{
+    if (draggingFrequency != nullptr)
+        draggingFrequency->endChangeGesture();
+    if (draggingGain != nullptr)
+        draggingGain->endChangeGesture();
+    draggingFrequency = nullptr;
+    draggingGain = nullptr;
+    draggingPoint = -1;
+}
+
+void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::mouseDown(const juce::MouseEvent& event)
+{
+    if (event.mods.isRightButtonDown())
+    {
+        if (!getPlotBounds().contains(event.position))
+            return;
+
+        const auto hit = hitTestPoint(event.position);
+        if (hit >= 3)
+        {
+            setParameterValue(SimpleThreeBandEQAudioProcessor::extraBandParameterId(hit - 3, "active"),
+                              0.0f, true);
+            repaint();
+            return;
+        }
+        if (hit >= 0)
+            return;
+
+        for (int i = 0; i < SimpleThreeBandEQAudioProcessor::extraBandCount; ++i)
+        {
+            if (readParameter(processor,
+                SimpleThreeBandEQAudioProcessor::extraBandParameterId(i, "active")) < 0.5f)
+            {
+                setParameterValue(SimpleThreeBandEQAudioProcessor::extraBandParameterId(i, "frequency"),
+                                  static_cast<float>(frequencyForX(event.position.x)), true);
+                setParameterValue(SimpleThreeBandEQAudioProcessor::extraBandParameterId(i, "gain"),
+                                  gainForY(event.position.y), true);
+                setParameterValue(SimpleThreeBandEQAudioProcessor::extraBandParameterId(i, "active"),
+                                  1.0f, true);
+                repaint();
+                return;
+            }
+        }
+        return;
+    }
+
+    draggingPoint = hitTestPoint(event.position);
+    if (draggingPoint < 0)
+        return;
+
+    const auto pointPosition = positionForPoint(draggingPoint);
+    dragOffset = event.position - pointPosition;
+    if (draggingPoint < 3)
+    {
+        const std::array<const char*, 3> parameterIds { "bass", "mid", "treble" };
+        draggingGain = processor.parameters.getParameter(parameterIds[static_cast<size_t>(draggingPoint)]);
+        if (draggingGain != nullptr)
+            draggingGain->beginChangeGesture();
+    }
+    else
+    {
+        const auto extraIndex = draggingPoint - 3;
+        draggingFrequency = processor.parameters.getParameter(
+            SimpleThreeBandEQAudioProcessor::extraBandParameterId(extraIndex, "frequency"));
+        draggingGain = processor.parameters.getParameter(
+            SimpleThreeBandEQAudioProcessor::extraBandParameterId(extraIndex, "gain"));
+        if (draggingFrequency != nullptr)
+            draggingFrequency->beginChangeGesture();
+        if (draggingGain != nullptr)
+            draggingGain->beginChangeGesture();
+    }
+    setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+}
+
+void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::mouseDrag(const juce::MouseEvent& event)
+{
+    if (draggingPoint < 0)
+        return;
+
+    const auto adjustedPosition = event.position - dragOffset;
+    if (draggingPoint < 3)
+    {
+        const std::array<const char*, 3> parameterIds { "bass", "mid", "treble" };
+        setParameterValue(parameterIds[static_cast<size_t>(draggingPoint)], gainForY(adjustedPosition.y), false);
+    }
+    else
+    {
+        const auto extraIndex = draggingPoint - 3;
+        setParameterValue(SimpleThreeBandEQAudioProcessor::extraBandParameterId(extraIndex, "frequency"),
+                          static_cast<float>(frequencyForX(adjustedPosition.x)), false);
+        setParameterValue(SimpleThreeBandEQAudioProcessor::extraBandParameterId(extraIndex, "gain"),
+                          gainForY(adjustedPosition.y), false);
+    }
+    repaint();
+}
+
+void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::mouseUp(const juce::MouseEvent&)
+{
+    endDragGesture();
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+}
+
+void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::mouseMove(const juce::MouseEvent& event)
+{
+    setMouseCursor(hitTestPoint(event.position) >= 0 ? juce::MouseCursor::PointingHandCursor
+                                                     : juce::MouseCursor::NormalCursor);
+}
+
 void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
@@ -161,7 +358,8 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
 
     g.setColour(muted);
     g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    g.drawText("FREQUENCY RESPONSE", 22, 12, 210, 18, juce::Justification::centredLeft);
+    g.drawText("EQ RESPONSE  ·  RIGHT-CLICK TO ADD", 22, 12, 300, 18,
+               juce::Justification::centredLeft);
     g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
     g.setColour(spectrumAccent);
     g.fillEllipse(static_cast<float>(getWidth() - 216), 18.0f, 6.0f, 6.0f);
@@ -170,8 +368,7 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
     g.fillEllipse(static_cast<float>(getWidth() - 143), 18.0f, 6.0f, 6.0f);
     g.drawText("EQ CURVE", getWidth() - 132, 12, 108, 18, juce::Justification::centredLeft);
 
-    auto plot = bounds.reduced(54.0f, 43.0f);
-    plot.setBottom(plot.getBottom() - 19.0f);
+    const auto plot = getPlotBounds();
     g.setColour(juce::Colour(0xff0c141e));
     g.fillRoundedRectangle(plot, 7.0f);
 
@@ -183,6 +380,19 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
     const auto midDb = readParameter(processor, "mid");
     const auto trebleDb = readParameter(processor, "treble");
     const auto outputDb = readParameter(processor, "output");
+    std::array<float, SimpleThreeBandEQAudioProcessor::extraBandCount> extraFrequencies {};
+    std::array<float, SimpleThreeBandEQAudioProcessor::extraBandCount> extraGains {};
+    std::array<bool, SimpleThreeBandEQAudioProcessor::extraBandCount> extraActive {};
+    for (int i = 0; i < SimpleThreeBandEQAudioProcessor::extraBandCount; ++i)
+    {
+        const auto index = static_cast<size_t>(i);
+        extraActive[index] = readParameter(processor,
+            SimpleThreeBandEQAudioProcessor::extraBandParameterId(i, "active")) >= 0.5f;
+        extraFrequencies[index] = readParameter(processor,
+            SimpleThreeBandEQAudioProcessor::extraBandParameterId(i, "frequency"));
+        extraGains[index] = readParameter(processor,
+            SimpleThreeBandEQAudioProcessor::extraBandParameterId(i, "gain"));
+    }
 
     const auto xForFrequency = [&](double frequency)
     {
@@ -274,7 +484,10 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
         const auto bass = bassDb * bassShape(frequency);
         const auto mid = midDb * midShape(frequency);
         const auto treble = trebleDb * trebleShape(frequency);
-        const auto total = bass + mid + treble + outputDb;
+        auto total = bass + mid + treble + outputDb;
+        for (size_t band = 0; band < extraActive.size(); ++band)
+            if (extraActive[band])
+                total += extraGains[band] * additionalPeakShape(frequency, extraFrequencies[band]);
         const auto addPoint = [i, x](juce::Path& path, float y)
         {
             if (i == 0) path.startNewSubPath(x, y);
@@ -300,6 +513,44 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
     g.setColour(responseAccent);
     g.strokePath(combinedPath, juce::PathStrokeType(2.5f, juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));
+
+    const auto drawNode = [&g](juce::Point<float> position, juce::Colour colour,
+                               const juce::String& label, bool selected)
+    {
+        const auto radius = selected ? 9.0f : 7.0f;
+        g.setColour(juce::Colour(0xff0c141e));
+        g.fillEllipse(position.x - radius - 2.0f, position.y - radius - 2.0f,
+                      (radius + 2.0f) * 2.0f, (radius + 2.0f) * 2.0f);
+        g.setColour(colour);
+        g.fillEllipse(position.x - radius, position.y - radius, radius * 2.0f, radius * 2.0f);
+        g.setColour(juce::Colour(0xff101925));
+        g.drawEllipse(position.x - radius, position.y - radius, radius * 2.0f, radius * 2.0f, 1.5f);
+        if (label.isNotEmpty())
+        {
+            g.setColour(juce::Colour(0xff101925));
+            g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
+            g.drawText(label, juce::Rectangle<int>(juce::roundToInt(position.x - 10.0f),
+                                                   juce::roundToInt(position.y - 7.0f), 20, 14),
+                       juce::Justification::centred);
+        }
+    };
+    const std::array<double, 3> baseFrequencies { 120.0, 1000.0, 8000.0 };
+    const std::array<float, 3> baseGains { bassDb, midDb, trebleDb };
+    const std::array<juce::Colour, 3> baseColours { bassAccent, midAccent, trebleAccent };
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto index = static_cast<size_t>(i);
+        const auto position = juce::Point<float>(xForFrequency(baseFrequencies[index]), yForGain(baseGains[index]));
+        drawNode(position, baseColours[index], {}, draggingPoint == i);
+    }
+    for (int i = 0; i < SimpleThreeBandEQAudioProcessor::extraBandCount; ++i)
+    {
+        const auto index = static_cast<size_t>(i);
+        if (!extraActive[index])
+            continue;
+        const auto position = juce::Point<float>(xForFrequency(extraFrequencies[index]), yForGain(extraGains[index]));
+        drawNode(position, spectrumAccent, juce::String(i + 4), draggingPoint == i + 3);
+    }
 }
 
 SimpleThreeBandEQAudioProcessorEditor::SimpleThreeBandEQAudioProcessorEditor(
@@ -308,7 +559,7 @@ SimpleThreeBandEQAudioProcessorEditor::SimpleThreeBandEQAudioProcessorEditor(
       modernLookAndFeel(std::make_unique<ModernEqLookAndFeel>()), responseCurve(processor)
 {
     setLookAndFeel(modernLookAndFeel.get());
-    title.setText("THREE BAND EQ", juce::dontSendNotification);
+    title.setText("BRUNO TEIXEIRA EQ", juce::dontSendNotification);
     title.setFont(juce::FontOptions(22.0f, juce::Font::bold));
     title.setColour(juce::Label::textColourId, bright);
     addAndMakeVisible(title);

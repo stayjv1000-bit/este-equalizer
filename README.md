@@ -1,4 +1,4 @@
-# Simple Three Band EQ
+# BRUNO TEIXEIRA EQ
 
 Plugin VST3 de equalização para Windows, feito em C++ com JUCE e CMake. O processamento não depende da interface: o host e os controles da interface alteram os mesmos parâmetros de áudio.
 
@@ -11,6 +11,7 @@ Plugin VST3 de equalização para Windows, feito em C++ com JUCE e CMake. O proc
 - **Bypass:** encaminha o sinal sem equalização nem ganho de saída.
 - Interface com sliders rotativos e valores em dB.
 - Analisador de espectro ao vivo sobreposto à curva de resposta do EQ; o espectro mostra o sinal de entrada antes do processamento.
+- Clique com o botão direito no gráfico para inserir até oito bandas paramétricas extras. Arraste um ponto para ajustar ganho e frequência; clique com o botão direito sobre um ponto extra para removê-lo.
 - Parâmetros salvos e restaurados pelo host.
 - Entrada mono ou estéreo.
 
@@ -48,7 +49,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJUCE_SOURCE_DIR="C:/cami
 cmake --build build --config Release --target SimpleThreeBandEQ_VST3
 ```
 
-O bundle deverá aparecer em `build/SimpleThreeBandEQ_artefacts/Release/VST3/Simple Three Band EQ.vst3`. No Windows, o host normalmente procura plugins instalados em `%LOCALAPPDATA%/Programs/Common/VST3` ou `C:/Program Files/Common Files/VST3`. Copie o bundle `.vst3` para um desses locais e peça ao host para reexaminar os plugins.
+O bundle deverá aparecer em `build/SimpleThreeBandEQ_artefacts/Release/VST3/BRUNO TEIXEIRA EQ.vst3`. No Windows, o host normalmente procura plugins instalados em `%LOCALAPPDATA%/Programs/Common/VST3` ou `C:/Program Files/Common Files/VST3`. Copie o bundle `.vst3` para um desses locais e peça ao host para reexaminar os plugins.
 
 ## Estrutura
 

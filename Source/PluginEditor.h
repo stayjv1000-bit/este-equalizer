@@ -17,16 +17,32 @@ private:
     public:
         explicit ResponseCurve(SimpleThreeBandEQAudioProcessor&);
         void paint(juce::Graphics&) override;
+        void mouseDown(const juce::MouseEvent&) override;
+        void mouseDrag(const juce::MouseEvent&) override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void mouseMove(const juce::MouseEvent&) override;
 
     private:
         void timerCallback() override;
         void updateSpectrum();
+        juce::Rectangle<float> getPlotBounds() const;
+        double frequencyForX(float x) const;
+        float gainForY(float y) const;
+        float yForGain(float gain) const;
+        juce::Point<float> positionForPoint(int point) const;
+        int hitTestPoint(juce::Point<float> position) const;
+        void setParameterValue(const juce::String& parameterId, float value, bool bracketGesture);
+        void endDragGesture();
         SimpleThreeBandEQAudioProcessor& processor;
         juce::dsp::FFT fft;
         juce::dsp::WindowingFunction<float> window;
         std::array<float, SimpleThreeBandEQAudioProcessor::analysisFftSize * 2> fftData {};
         std::array<float, SimpleThreeBandEQAudioProcessor::analysisFftSize / 2> spectrumDb {};
         bool hasSpectrum = false;
+        int draggingPoint = -1;
+        juce::Point<float> dragOffset;
+        juce::AudioProcessorParameter* draggingFrequency = nullptr;
+        juce::AudioProcessorParameter* draggingGain = nullptr;
     };
 
     SimpleThreeBandEQAudioProcessor& audioProcessor;

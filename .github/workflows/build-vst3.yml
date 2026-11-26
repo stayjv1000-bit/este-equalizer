@@ -25,5 +25,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Simple-Three-Band-EQ-VST3-Windows-x64
-          path: build/SimpleThreeBandEQ_artefacts/Release/VST3/Simple Three Band EQ.vst3
+          path: build/SimpleThreeBandEQ_artefacts/Release/VST3/BRUNO TEIXEIRA EQ.vst3
           if-no-files-found: error

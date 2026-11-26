@@ -11,7 +11,7 @@ constexpr auto trebleId = "treble";
 constexpr auto outputId = "output";
 constexpr auto bypassId = "bypass";
 
-juce::ParameterID parameterId(const char* id)
+juce::ParameterID parameterId(const juce::String& id)
 {
     return { id, 1 };
 }
@@ -25,6 +25,18 @@ SimpleThreeBandEQAudioProcessor::SimpleThreeBandEQAudioProcessor()
 {
     for (auto& sample : analysisBuffer)
         sample.store(0.0f, std::memory_order_relaxed);
+
+    for (int i = 0; i < extraBandCount; ++i)
+    {
+        extraActiveParameters[static_cast<size_t>(i)] = parameters.getRawParameterValue(extraBandParameterId(i, "active"));
+        extraFrequencyParameters[static_cast<size_t>(i)] = parameters.getRawParameterValue(extraBandParameterId(i, "frequency"));
+        extraGainParameters[static_cast<size_t>(i)] = parameters.getRawParameterValue(extraBandParameterId(i, "gain"));
+    }
+}
+
+juce::String SimpleThreeBandEQAudioProcessor::extraBandParameterId(int index, const char* property)
+{
+    return "extra_" + juce::String(index + 1) + "_" + property;
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
@@ -39,6 +51,19 @@ SimpleThreeBandEQAudioProcessor::createParameterLayout()
     layout.add(std::make_unique<Float>(parameterId(trebleId), "Treble", Range(-12.0f, 12.0f, 0.1f), 0.0f, "dB"));
     layout.add(std::make_unique<Float>(parameterId(outputId), "Output", Range(-12.0f, 12.0f, 0.1f), 0.0f, "dB"));
     layout.add(std::make_unique<juce::AudioParameterBool>(parameterId(bypassId), "Bypass", false));
+
+    auto frequencyRange = Range(20.0f, 20000.0f);
+    frequencyRange.setSkewForCentre(1000.0f);
+    for (int i = 0; i < extraBandCount; ++i)
+    {
+        const auto bandName = "Point " + juce::String(i + 1);
+        layout.add(std::make_unique<juce::AudioParameterBool>(
+            parameterId(extraBandParameterId(i, "active")), bandName + " Active", false));
+        layout.add(std::make_unique<Float>(parameterId(extraBandParameterId(i, "frequency")),
+            bandName + " Frequency", frequencyRange, 1000.0f, "Hz"));
+        layout.add(std::make_unique<Float>(parameterId(extraBandParameterId(i, "gain")),
+            bandName + " Gain", Range(-12.0f, 12.0f, 0.1f), 0.0f, "dB"));
+    }
     return layout;
 }
 
@@ -57,7 +82,13 @@ void SimpleThreeBandEQAudioProcessor::prepareToPlay(double sampleRate, int)
     for (auto& filter : bassFilters) filter.reset();
     for (auto& filter : midFilters) filter.reset();
     for (auto& filter : trebleFilters) filter.reset();
+    for (auto& band : extraFilters)
+        for (auto& filter : band)
+            filter.reset();
     lastBassDb = lastMidDb = lastTrebleDb = 1000.0f;
+    lastExtraFrequencies.fill(-1.0f);
+    lastExtraGains.fill(1000.0f);
+    lastExtraActive.fill(false);
 }
 
 void SimpleThreeBandEQAudioProcessor::releaseResources()
@@ -87,6 +118,18 @@ float SimpleThreeBandEQAudioProcessor::Biquad::process(float input)
     y2 = y1;
     y1 = output;
     return static_cast<float>(output);
+}
+
+void SimpleThreeBandEQAudioProcessor::setPeakCoefficients(Biquad& filter, double frequency,
+                                                          double gainDb, double q)
+{
+    frequency = std::clamp(frequency, 1.0, currentSampleRate * 0.45);
+    const auto a = std::pow(10.0, gainDb / 40.0);
+    const auto w0 = 2.0 * juce::MathConstants<double>::pi * frequency / currentSampleRate;
+    const auto alpha = std::sin(w0) / (2.0 * q);
+    const auto cosine = std::cos(w0);
+    filter.setCoefficients(1.0 + alpha * a, -2.0 * cosine, 1.0 - alpha * a,
+                           1.0 + alpha / a, -2.0 * cosine, 1.0 - alpha / a);
 }
 
 void SimpleThreeBandEQAudioProcessor::updateFilters(float bassDb, float midDb, float trebleDb)
@@ -127,23 +170,37 @@ void SimpleThreeBandEQAudioProcessor::updateFilters(float bassDb, float midDb, f
             (a + 1.0) - (a - 1.0) * cosine - 2.0 * rootA * alpha);
     };
 
-    const auto updatePeak = [this](Biquad& filter, double frequency, double gainDb, double q)
-    {
-        frequency = std::min(frequency, currentSampleRate * 0.45);
-        const auto a = std::pow(10.0, gainDb / 40.0);
-        const auto w0 = 2.0 * juce::MathConstants<double>::pi * frequency / currentSampleRate;
-        const auto alpha = std::sin(w0) / (2.0 * q);
-        const auto cosine = std::cos(w0);
-        filter.setCoefficients(1.0 + alpha * a, -2.0 * cosine, 1.0 - alpha * a,
-                               1.0 + alpha / a, -2.0 * cosine, 1.0 - alpha / a);
-    };
-
     for (auto& filter : bassFilters) updateLowShelf(filter, 120.0, bassDb);
-    for (auto& filter : midFilters) updatePeak(filter, 1000.0, midDb, 0.707);
+    for (auto& filter : midFilters) setPeakCoefficients(filter, 1000.0, midDb, 0.707);
     for (auto& filter : trebleFilters) updateHighShelf(filter, 8000.0, trebleDb);
     lastBassDb = bassDb;
     lastMidDb = midDb;
     lastTrebleDb = trebleDb;
+}
+
+void SimpleThreeBandEQAudioProcessor::updateExtraFilters()
+{
+    for (int i = 0; i < extraBandCount; ++i)
+    {
+        const auto index = static_cast<size_t>(i);
+        const auto isActive = extraActiveParameters[index]->load() >= 0.5f;
+        const auto frequency = extraFrequencyParameters[index]->load();
+        const auto gain = extraGainParameters[index]->load();
+        if (isActive != lastExtraActive[index] || frequency != lastExtraFrequencies[index]
+            || gain != lastExtraGains[index])
+        {
+            if (isActive != lastExtraActive[index])
+                for (auto& filter : extraFilters[index])
+                    filter.reset();
+            if (isActive)
+                for (auto& filter : extraFilters[index])
+                    setPeakCoefficients(filter, frequency, gain, 1.0);
+
+            lastExtraActive[index] = isActive;
+            lastExtraFrequencies[index] = frequency;
+            lastExtraGains[index] = gain;
+        }
+    }
 }
 
 void SimpleThreeBandEQAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
@@ -181,6 +238,7 @@ void SimpleThreeBandEQAudioProcessor::processBlock(juce::AudioBuffer<float>& buf
     const auto trebleDb = parameters.getRawParameterValue(trebleId)->load();
     if (bassDb != lastBassDb || midDb != lastMidDb || trebleDb != lastTrebleDb)
         updateFilters(bassDb, midDb, trebleDb);
+    updateExtraFilters();
 
     const auto outputGain = juce::Decibels::decibelsToGain(parameters.getRawParameterValue(outputId)->load());
     for (auto channel = 0; channel < inputChannels; ++channel)
@@ -190,7 +248,13 @@ void SimpleThreeBandEQAudioProcessor::processBlock(juce::AudioBuffer<float>& buf
         auto& mid = midFilters[static_cast<size_t>(channel)];
         auto& treble = trebleFilters[static_cast<size_t>(channel)];
         for (auto sample = 0; sample < buffer.getNumSamples(); ++sample)
-            samples[sample] = treble.process(mid.process(bass.process(samples[sample]))) * outputGain;
+        {
+            auto processed = treble.process(mid.process(bass.process(samples[sample])));
+            for (int band = 0; band < extraBandCount; ++band)
+                if (lastExtraActive[static_cast<size_t>(band)])
+                    processed = extraFilters[static_cast<size_t>(band)][static_cast<size_t>(channel)].process(processed);
+            samples[sample] = processed * outputGain;
+        }
     }
 }
 

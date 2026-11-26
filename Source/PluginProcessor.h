@@ -7,7 +7,9 @@
 class SimpleThreeBandEQAudioProcessor final : public juce::AudioProcessor
 {
 public:
+    static constexpr int extraBandCount = 8;
     static constexpr int analysisFftSize = 4096;
+    static juce::String extraBandParameterId(int index, const char* property);
 
     SimpleThreeBandEQAudioProcessor();
 
@@ -53,10 +55,19 @@ private:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void updateFilters(float bassDb, float midDb, float trebleDb);
+    void updateExtraFilters();
+    void setPeakCoefficients(Biquad& filter, double frequency, double gainDb, double q);
 
     std::array<Biquad, 2> bassFilters;
     std::array<Biquad, 2> midFilters;
     std::array<Biquad, 2> trebleFilters;
+    std::array<std::array<Biquad, 2>, extraBandCount> extraFilters;
+    std::array<std::atomic<float>*, extraBandCount> extraActiveParameters {};
+    std::array<std::atomic<float>*, extraBandCount> extraFrequencyParameters {};
+    std::array<std::atomic<float>*, extraBandCount> extraGainParameters {};
+    std::array<float, extraBandCount> lastExtraFrequencies {};
+    std::array<float, extraBandCount> lastExtraGains {};
+    std::array<bool, extraBandCount> lastExtraActive {};
     std::array<std::atomic<float>, analysisFftSize> analysisBuffer;
     std::atomic<uint64_t> analysisWritePosition { 0 };
     double currentSampleRate = 44100.0;
