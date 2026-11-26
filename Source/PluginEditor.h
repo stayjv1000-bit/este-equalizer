@@ -6,18 +6,32 @@ class SimpleThreeBandEQAudioProcessorEditor final : public juce::AudioProcessorE
 {
 public:
     explicit SimpleThreeBandEQAudioProcessorEditor(SimpleThreeBandEQAudioProcessor&);
+    ~SimpleThreeBandEQAudioProcessorEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
 
 private:
-    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    class ResponseCurve final : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit ResponseCurve(SimpleThreeBandEQAudioProcessor&);
+        void paint(juce::Graphics&) override;
+
+    private:
+        void timerCallback() override;
+        SimpleThreeBandEQAudioProcessor& processor;
+    };
 
     SimpleThreeBandEQAudioProcessor& audioProcessor;
-    juce::Label title;
+    std::unique_ptr<juce::LookAndFeel_V4> modernLookAndFeel;
+    juce::Label title, subtitle;
     juce::Label bassLabel, midLabel, trebleLabel, outputLabel;
+    ResponseCurve responseCurve;
     juce::Slider bassSlider, midSlider, trebleSlider, outputSlider;
-    juce::ToggleButton bypassButton { "Bypass" };
+    juce::ToggleButton bypassButton { "BYPASS" };
+
+    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<SliderAttachment> bassAttachment, midAttachment;
     std::unique_ptr<SliderAttachment> trebleAttachment, outputAttachment;
     std::unique_ptr<ButtonAttachment> bypassAttachment;
