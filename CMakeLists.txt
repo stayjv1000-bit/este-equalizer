@@ -44,6 +44,7 @@ target_compile_features(SimpleThreeBandEQ PRIVATE cxx_std_17)
 target_compile_definitions(SimpleThreeBandEQ PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
 )
 
 target_link_libraries(SimpleThreeBandEQ PRIVATE
