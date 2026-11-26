@@ -155,12 +155,12 @@ void SimpleThreeBandEQAudioProcessorEditor::ResponseCurve::paint(juce::Graphics&
     const auto trebleDb = readParameter(processor, "treble");
     const auto outputDb = readParameter(processor, "output");
 
-    const auto xForFrequency = [&plot](double frequency)
+    const auto xForFrequency = [&](double frequency)
     {
         const auto position = std::log(frequency / minFrequency) / std::log(maxFrequency / minFrequency);
         return plot.getX() + static_cast<float>(position) * plot.getWidth();
     };
-    const auto yForDb = [&plot](float db)
+    const auto yForDb = [&](float db)
     {
         const auto position = (juce::jlimit(minDb, maxDb, db) - minDb) / (maxDb - minDb);
         return plot.getBottom() - position * plot.getHeight();
