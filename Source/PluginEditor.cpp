@@ -32,32 +32,80 @@ public:
         const auto cy = bounds.getCentreY();
         const auto angle = startAngle + position * (endAngle - startAngle);
         const auto accent = slider.findColour(juce::Slider::rotarySliderFillColourId);
+        const auto zeroPosition = slider.valueToProportionOfLength(0.0);
 
-        g.setColour(juce::Colour(0xff0d141e));
+        // A soft shadow and a restrained metal gradient give the dial depth
+        // without competing with the EQ graph.
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillEllipse(cx - radius, cy - radius + 2.0f, diameter, diameter);
+        juce::ColourGradient metal(juce::Colour(0xff536273), cx, cy - radius,
+                                   juce::Colour(0xff111923), cx, cy + radius, false);
+        metal.addColour(0.42, juce::Colour(0xff263341));
+        g.setGradientFill(metal);
         g.fillEllipse(cx - radius, cy - radius, diameter, diameter);
         g.setColour(juce::Colour(0xff2a3949));
         g.drawEllipse(cx - radius, cy - radius, diameter, diameter, 1.0f);
 
-        juce::Path track;
-        track.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f, startAngle, endAngle, true);
-        g.setColour(juce::Colour(0xff344456));
-        g.strokePath(track, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved,
-                                                 juce::PathStrokeType::rounded));
-        juce::Path arc;
-        arc.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f, startAngle, angle, true);
-        g.setColour(accent);
-        g.strokePath(arc, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved,
-                                               juce::PathStrokeType::rounded));
+        constexpr int ledCount = 25;
+        const auto sweep = endAngle - startAngle;
+        const auto step = sweep / static_cast<float>(ledCount);
+        const auto neutralIndex = juce::roundToInt(zeroPosition * static_cast<float>(ledCount));
+        const auto valueIndex = juce::roundToInt(position * static_cast<float>(ledCount));
+
+        // Each short arc is a separate LED. Gain LEDs grow from the zero mark
+        // in either direction; frequency-independent controls still read from
+        // their minimum to maximum position.
+        for (int i = 0; i < ledCount; ++i)
+        {
+            const auto ledStart = startAngle + step * (static_cast<float>(i) + 0.16f);
+            const auto ledEnd = startAngle + step * (static_cast<float>(i) + 0.82f);
+            juce::Path led;
+            led.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f,
+                              ledStart, ledEnd, true);
+
+            const auto isGain = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0;
+            const auto isLit = isGain
+                ? (position >= zeroPosition ? (i >= neutralIndex && i < valueIndex)
+                                            : (i < neutralIndex && i >= valueIndex))
+                : (i < valueIndex);
+
+            if (isLit)
+            {
+                g.setColour(accent.withAlpha(0.22f));
+                g.strokePath(led, juce::PathStrokeType(5.5f, juce::PathStrokeType::curved,
+                                                       juce::PathStrokeType::rounded));
+                g.setColour(accent.brighter(0.18f));
+            }
+            else
+            {
+                g.setColour(juce::Colour(0xff344456));
+            }
+            g.strokePath(led, juce::PathStrokeType(2.6f, juce::PathStrokeType::curved,
+                                                   juce::PathStrokeType::rounded));
+        }
+
+        if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0)
+        {
+            const auto zeroAngle = startAngle + zeroPosition * sweep;
+            const auto markerRadius = radius - 4.0f;
+            const auto markerX = cx + std::cos(zeroAngle - juce::MathConstants<float>::halfPi) * markerRadius;
+            const auto markerY = cy + std::sin(zeroAngle - juce::MathConstants<float>::halfPi) * markerRadius;
+            g.setColour(bright.withAlpha(0.72f));
+            g.fillEllipse(markerX - 2.0f, markerY - 2.0f, 4.0f, 4.0f);
+        }
 
         juce::Path pointer;
         pointer.startNewSubPath(cx, cy);
         pointer.lineTo(cx + std::cos(angle - juce::MathConstants<float>::halfPi) * radius * 0.55f,
                        cy + std::sin(angle - juce::MathConstants<float>::halfPi) * radius * 0.55f);
+        g.setColour(juce::Colours::black.withAlpha(0.55f));
+        g.strokePath(pointer, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved,
+                                                   juce::PathStrokeType::rounded));
         g.setColour(bright);
         g.strokePath(pointer, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));
         g.setColour(accent);
-        g.fillEllipse(cx - 2.5f, cy - 2.5f, 5.0f, 5.0f);
+        g.fillEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
     }
 
     void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
@@ -71,10 +119,17 @@ public:
         else if (highlighted) fill = fill.brighter(0.07f);
         g.setColour(fill);
         g.fillRoundedRectangle(bounds, 10.0f);
+        if (active)
+        {
+            g.setColour(accent.withAlpha(0.14f));
+            g.fillEllipse(bounds.getX() + 12.0f, bounds.getCentreY() - 8.5f, 17.0f, 17.0f);
+        }
         g.setColour(accent.withAlpha(0.55f));
         g.drawRoundedRectangle(bounds.reduced(0.5f), 10.0f, 1.0f);
+        g.setColour(accent.withAlpha(active ? 0.28f : 0.12f));
+        g.fillEllipse(bounds.getX() + 16.0f, bounds.getCentreY() - 5.0f, 10.0f, 10.0f);
         g.setColour(accent);
-        g.fillEllipse(bounds.getX() + 17.0f, bounds.getCentreY() - 3.5f, 7.0f, 7.0f);
+        g.fillEllipse(bounds.getX() + 18.0f, bounds.getCentreY() - 3.0f, 6.0f, 6.0f);
         g.setColour(bright);
         g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         g.drawText(active ? "BYPASS ON" : "BYPASS OFF",
@@ -664,3 +719,4 @@ void SimpleThreeBandEQAudioProcessorEditor::resized()
         sliders[i]->setBounds(x + (columnWidth - 132) / 2, top + 18, 132, 142);
     }
 }
+
